@@ -27,31 +27,63 @@ function calculateAge(dobStr) {
   return years;
 }
 
+function formatUserResponse(user) {
+  return {
+    id: user._id,
+    mobile: user.mobile,
+    email: user.email,
+    username: user.username,
+    firstName: user.firstName,
+    lastName: user.lastName,
+    logo: user.logo || null,
+    age: user.age,
+    dob: user.dob ? user.dob.toISOString().split('T')[0] : null,
+    playerRole: user.playerRole || 'None',
+    battingStyle: user.battingStyle || 'None',
+    bowlingStyle: user.bowlingStyle || 'None',
+    createdAt: user.createdAt,
+    updatedAt: user.updatedAt,
+  };
+}
+
+async function findUserByIdentifier({ id, token, username }) {
+  let user = null;
+  if (token) {
+    try {
+      const payload = jwt.verify(token, JWT_SECRET);
+      if (payload && payload.id) {
+        user = await User.findById(payload.id);
+      }
+    } catch (err) {
+      // invalid token, fall back to id/username
+    }
+  }
+  if (!user && id) {
+    try {
+      user = await User.findById(id);
+    } catch (err) {
+      // invalid id format, ignore
+    }
+  }
+  if (!user && username) {
+    user = await User.findOne({ username: username.toLowerCase() });
+  }
+  return user;
+}
+
 // POST /user-signup
 router.post('/user-signup', async (req, res) => {
   try {
-        const { mobile, email, username, firstName, lastName, dob, password, confirmPassword } = req.body;
+    const { mobile, email, username, firstName, lastName, logo, dob, password, confirmPassword, playerRole, battingStyle, bowlingStyle } = req.body;
 
-        if (!mobile || !email || !username || !firstName || !lastName || !dob || !password || !confirmPassword) {
-          return res.status(400).json({ message: 'All fields are required.' });
-        }
+    if (!mobile || !email || !username || !firstName || !lastName || !dob || !password || !confirmPassword) {
+      return res.status(400).json({ message: 'All fields are required.' });
+    }
 
-        // compute age from dob (expecting YYYY-MM-DD or any ISO-compatible date string)
-        function calculateAge(dobStr) {
-          const birth = new Date(dobStr);
-          if (Number.isNaN(birth.getTime())) return null;
-          const today = new Date();
-          if (birth > today) return null;
-          let years = today.getFullYear() - birth.getFullYear();
-          const m = today.getMonth() - birth.getMonth();
-          if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) years--;
-          return years;
-        }
-
-        const parsedAge = calculateAge(dob);
-        if (parsedAge === null || !Number.isInteger(parsedAge) || parsedAge < 0) {
-          return res.status(400).json({ message: 'Date of birth (dob) is invalid or in the future.' });
-        }
+    const parsedAge = calculateAge(dob);
+    if (parsedAge === null || !Number.isInteger(parsedAge) || parsedAge < 0) {
+      return res.status(400).json({ message: 'Date of birth (dob) is invalid or in the future.' });
+    }
 
     if (password !== confirmPassword) {
       return res.status(400).json({ message: 'Confirm password does not match password.' });
@@ -75,9 +107,13 @@ router.post('/user-signup', async (req, res) => {
       username: username.toLowerCase(),
       firstName,
       lastName,
+      logo: logo || null,
       dob: new Date(dob),
       age: parsedAge,
       password: hashedPassword,
+      playerRole: playerRole || 'None',
+      battingStyle: battingStyle || 'None',
+      bowlingStyle: bowlingStyle || 'None',
     });
 
     await user.save();
@@ -90,18 +126,7 @@ router.post('/user-signup', async (req, res) => {
     res.status(201).json({
       message: 'User registered successfully',
       token,
-      user: {
-        id: user._id,
-        mobile: user.mobile,
-        email: user.email,
-        username: user.username,
-        firstName: user.firstName,
-        lastName: user.lastName,
-        age: user.age,
-        dob: user.dob ? user.dob.toISOString().split('T')[0] : null,
-        createdAt: user.createdAt,
-        updatedAt: user.updatedAt
-      }
+      user: formatUserResponse(user)
     });
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message });
@@ -136,18 +161,7 @@ router.post('/login', async (req, res) => {
     res.json({
       message: 'Login successful',
       token,
-      user: {
-        id: user._id,
-        mobile: user.mobile,
-        email: user.email,
-        username: user.username,
-        firstName: user.firstName,
-        lastName: user.lastName,
-        age: user.age,
-        dob: user.dob ? user.dob.toISOString().split('T')[0] : null,
-        createdAt: user.createdAt,
-        updatedAt: user.updatedAt
-      }
+      user: formatUserResponse(user)
     });
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message });
@@ -157,40 +171,13 @@ router.post('/login', async (req, res) => {
 // PUT /update-user
 router.put('/update-user', async (req, res) => {
   try {
-    const { id, token, username, mobile, firstName, lastName, email, dob } = req.body;
+    const { id, token, username, mobile, firstName, lastName, email, dob, logo, playerRole, battingStyle, bowlingStyle } = req.body;
 
     if (!id && !token && !username) {
       return res.status(400).json({ message: 'id, token or username is required to identify the user.' });
     }
 
-    let user = null;
-
-    // try token first
-    if (token) {
-      try {
-        const payload = jwt.verify(token, JWT_SECRET);
-        if (payload && payload.id) {
-          user = await User.findById(payload.id);
-        }
-      } catch (err) {
-        // invalid token — we'll fall back to id/username if provided
-      }
-    }
-
-    // try id
-    if (!user && id) {
-      try {
-        user = await User.findById(id);
-      } catch (err) {
-        // invalid id format, ignore and try username
-      }
-    }
-
-    // try username
-    if (!user && username) {
-      user = await User.findOne({ username: username.toLowerCase() });
-    }
-
+    const user = await findUserByIdentifier({ id, token, username });
     if (!user) {
       return res.status(404).json({ message: 'User not found.' });
     }
@@ -200,6 +187,10 @@ router.put('/update-user', async (req, res) => {
     if (firstName) user.firstName = firstName;
     if (lastName) user.lastName = lastName;
     if (email) user.email = email;
+    if (logo !== undefined) user.logo = logo || null;
+    if (playerRole) user.playerRole = playerRole;
+    if (battingStyle) user.battingStyle = battingStyle;
+    if (bowlingStyle) user.bowlingStyle = bowlingStyle;
 
     if (dob) {
       const newAge = calculateAge(dob);
@@ -214,19 +205,19 @@ router.put('/update-user', async (req, res) => {
 
     res.json({
       message: 'User updated successfully',
-      user: {
-        id: user._id,
-        mobile: user.mobile,
-        email: user.email,
-        username: user.username,
-        firstName: user.firstName,
-        lastName: user.lastName,
-        age: user.age,
-        dob: user.dob ? user.dob.toISOString().split('T')[0] : null,
-        createdAt: user.createdAt,
-        updatedAt: user.updatedAt
-      }
+      user: formatUserResponse(user)
     });
+  } catch (err) {
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// GET /getAllUsers
+router.get('/getAllUsers', async (req, res) => {
+  try {
+    const users = await User.find();
+    const result = users.map(user => formatUserResponse(user));
+    res.json({ message: 'Users retrieved successfully', users: result });
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message });
   }

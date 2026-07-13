@@ -28,8 +28,12 @@ app.get('/', (req, res) => {
 });
 
 const userRouter = require('./routes/user');
+const teamRouter = require('./routes/teams');
+
 // Register user routes
 app.use('/', userRouter);
+// Register team routes
+app.use('/', teamRouter);
 
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
